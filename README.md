@@ -42,7 +42,8 @@ flowchart LR
     EC -. exceptions .-> GEH
 ```
 
-- **React frontend** (`frontend/src`) - three pages. `services/api.js` is one Axios instance that
+- **React frontend** (`frontend/src`) - three pages; the dashboard shows the user's profile and, for
+  HR/ADMIN, the `EmployeeAdmin` panel (hiding it is only convenience - the backend checks roles again). `services/api.js` is one Axios instance that
   adds `Authorization: Bearer <token>` from `localStorage` to every call; `getErrorMessage()` shows
   the `detail` text of a backend error.
 - **JwtFilter** (`security/JwtFilter.java`) - runs before every request. If there is a valid Bearer
@@ -108,7 +109,8 @@ backend/src/test/java/com/pravah/backend
 └── integration/HrFlowIntegrationTest.java  full flows + 401/403 + race test on PostgreSQL
 frontend/src
 ├── App.jsx                            routes: /login, /activate, /dashboard (protected)
-├── pages/Login.jsx, Activate.jsx, Dashboard.jsx
+├── pages/Login.jsx, Activate.jsx, Dashboard.jsx   Dashboard calls GET /api/employees/me
+├── components/EmployeeAdmin.jsx       HR/ADMIN only: list employees + "Add employee" form (POST /api/employees)
 └── services/api.js, auth.service.js   Axios instance + auth calls
 ```
 

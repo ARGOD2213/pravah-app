@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api, { getErrorMessage } from '../services/api';
 import AuthService from '../services/auth.service';
+import EmployeeAdmin from '../components/EmployeeAdmin';
 
 // Shown after login. Calls GET /api/employees/me with the JWT
 // (api.js adds the "Authorization: Bearer <token>" header).
@@ -41,6 +42,10 @@ function Dashboard() {
             <p><strong>Email:</strong> {profile.email}</p>
             <p><strong>Role:</strong> {profile.role}</p>
           </div>
+        )}
+
+        {profile && (profile.role === 'ROLE_HR' || profile.role === 'ROLE_ADMIN') && (
+          <EmployeeAdmin isAdmin={profile.role === 'ROLE_ADMIN'} />
         )}
 
         <button onClick={logout} style={{ background: '#ef4444', marginTop: '1rem' }}>Logout</button>
