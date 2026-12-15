@@ -4,6 +4,9 @@ import jakarta.persistence.*;
 import lombok.Data;
 import java.time.LocalDate;
 
+// One row per employee in the HR master table.
+// email and employee_code are UNIQUE in the database: that is the final guard
+// against duplicate employees, even if two HR users submit at the same moment.
 @Entity
 @Table(name = "pt_employee")
 @Data
@@ -40,4 +43,10 @@ public class Employee {
 
     @Column(name = "is_active")
     private boolean isActive = false; // Becomes true after OTP verification
+
+    // Role the user account gets when this employee activates (ROLE_EMPLOYEE,
+    // ROLE_HR or ROLE_ADMIN). Chosen by HR when onboarding. Older rows created
+    // before this column existed have null, which is treated as ROLE_EMPLOYEE.
+    @Column(name = "assigned_role")
+    private String assignedRole = "ROLE_EMPLOYEE";
 }

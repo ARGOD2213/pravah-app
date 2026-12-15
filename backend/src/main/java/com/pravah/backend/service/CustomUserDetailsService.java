@@ -1,5 +1,6 @@
 package com.pravah.backend.service;
 
+import com.pravah.backend.entity.Role;
 import com.pravah.backend.entity.User;
 import com.pravah.backend.repository.UserRepository;
 import org.springframework.security.core.GrantedAuthority;
@@ -9,9 +10,13 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 
+import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
-import java.util.stream.Collectors;
 
+// Spring Security calls this to load a user by "username" (here: the email).
+// Used in two places: at login (password check) and in JwtFilter on every
+// request (so roles are always read fresh from the database, not trusted from the token).
 @Service
 public class CustomUserDetailsService implements UserDetailsService {
 
@@ -23,12 +28,14 @@ public class CustomUserDetailsService implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        User user = userRepository.findByEmployeeEmail(email)
-                .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + email));
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
+        User user = userRepository.findByEmployeeEmail(normalizedEmail)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + normalizedEmail));
 
-        Set<GrantedAuthority> authorities = user.getRoles().stream()
-                .map(role -> new SimpleGrantedAuthority(role.getRoleName()))
-                .collect(Collectors.toSet());
+        Set<GrantedAuthority> authorities = new HashSet<>();
+        for (Role role : user.getRoles()) {
+            authorities.add(new SimpleGrantedAuthority(role.getRoleName()));
+        }
 
         return new org.springframework.security.core.userdetails.User(
                 user.getEmployee().getEmail(),
