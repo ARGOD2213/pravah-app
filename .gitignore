@@ -1,0 +1,11 @@
+# Build output
+backend/target/
+frontend/node_modules/
+frontend/dist/
+
+# Logs
+*.log
+
+# Local secrets (never commit real values)
+.env.local
+backend/.env
