@@ -1,15 +1,22 @@
 package com.pravah.backend.entity;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import java.util.Set;
 
+// Entities use @Getter/@Setter instead of Lombok @Data on purpose: @Data also
+// generates equals/hashCode/toString over every field, including relations,
+// which can trigger lazy loading, endless toString loops, or change a hashCode
+// after the entity is saved and its id is set.
+//
 // Login account of an employee (created when the employee activates).
 // emp_id is UNIQUE: one login per employee. If two activation requests race,
 // the database rejects the second insert.
 @Entity
 @Table(name = "pt_users")
-@Data
+@Getter
+@Setter
 public class User {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

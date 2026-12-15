@@ -1,14 +1,16 @@
 package com.pravah.backend.entity;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import java.time.LocalDateTime;
 
 // One row per OTP sent for account activation.
 // An OTP can be used once (is_used) and only until expiry_time.
 @Entity
 @Table(name = "pt_employee_otp")
-@Data
+@Getter
+@Setter
 public class EmployeeOtp {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

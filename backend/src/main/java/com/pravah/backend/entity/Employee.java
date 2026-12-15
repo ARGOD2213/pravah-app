@@ -1,7 +1,8 @@
 package com.pravah.backend.entity;
 
 import jakarta.persistence.*;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import java.time.LocalDate;
 
 // One row per employee in the HR master table.
@@ -9,7 +10,8 @@ import java.time.LocalDate;
 // against duplicate employees, even if two HR users submit at the same moment.
 @Entity
 @Table(name = "pt_employee")
-@Data
+@Getter
+@Setter
 public class Employee {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
