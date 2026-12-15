@@ -90,6 +90,11 @@ Mockito unit tests for `ActivationService`, `EmployeeService`, `JwtUtils`; `HrFl
 runs the real app against PostgreSQL from Testcontainers, with `CapturingOtpSender` replacing the
 console sender so the test can read the OTP. CI runs backend tests and frontend lint + build.
 
+**Q: Can an HR user make someone an admin?**
+No. `EmployeeController.createEmployee()` passes `callerIsAdmin` to `EmployeeService.createEmployee()`;
+requesting role ADMIN without being ADMIN throws `AccessDeniedException` -> 403. URL rules alone
+(`hasAnyRole("HR","ADMIN")`) could not express this, because it depends on the request body.
+
 **Q: What is missing?**
-Attendance/leave/payroll, rate limiting on OTP requests and login, token revocation, an email/SMS OTP sender, employee update/
-deactivate, and a rule that only ADMIN can create ADMIN users.
+Attendance/leave/payroll, rate limiting on OTP requests and login, token revocation, an email/SMS OTP sender,
+and employee update/deactivate endpoints.

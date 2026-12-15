@@ -8,6 +8,7 @@ import com.pravah.backend.exception.EmployeeNotFoundException;
 import com.pravah.backend.repository.EmployeeRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.time.LocalDate;
 import java.util.Optional;
@@ -45,7 +46,7 @@ class EmployeeServiceTest {
 
     @Test
     void createNormalizesEmailCodeAndRoleAndLeavesEmployeeInactive() {
-        EmployeeResponse created = employeeService.createEmployee(request(" Asha@Pravah.com ", "emp010", "hr"));
+        EmployeeResponse created = employeeService.createEmployee(request(" Asha@Pravah.com ", "emp010", "hr"), false);
 
         assertEquals("asha@pravah.com", created.getEmail());
         assertEquals("EMP010", created.getEmployeeCode());
@@ -55,7 +56,7 @@ class EmployeeServiceTest {
 
     @Test
     void createWithoutRoleDefaultsToEmployee() {
-        EmployeeResponse created = employeeService.createEmployee(request("a@pravah.com", "EMP011", null));
+        EmployeeResponse created = employeeService.createEmployee(request("a@pravah.com", "EMP011", null), false);
 
         assertEquals("ROLE_EMPLOYEE", created.getRole());
     }
@@ -65,7 +66,7 @@ class EmployeeServiceTest {
         when(employeeRepository.existsByEmail("a@pravah.com")).thenReturn(true);
 
         assertThrows(AlreadyExistsException.class,
-                () -> employeeService.createEmployee(request("A@pravah.com", "EMP012", null)));
+                () -> employeeService.createEmployee(request("A@pravah.com", "EMP012", null), false));
         verify(employeeRepository, never()).saveAndFlush(any());
     }
 
@@ -74,7 +75,17 @@ class EmployeeServiceTest {
         when(employeeRepository.existsByEmployeeCode("EMP001")).thenReturn(true);
 
         assertThrows(AlreadyExistsException.class,
-                () -> employeeService.createEmployee(request("new@pravah.com", "emp001", null)));
+                () -> employeeService.createEmployee(request("new@pravah.com", "emp001", null), false));
+    }
+
+    @Test
+    void onlyAdminCanCreateAnAdmin() {
+        assertThrows(AccessDeniedException.class,
+                () -> employeeService.createEmployee(request("boss@pravah.com", "EMP020", "ADMIN"), false));
+        verify(employeeRepository, never()).saveAndFlush(any());
+
+        EmployeeResponse created = employeeService.createEmployee(request("boss@pravah.com", "EMP020", "ADMIN"), true);
+        assertEquals("ROLE_ADMIN", created.getRole());
     }
 
     @Test

@@ -246,21 +246,24 @@ Validation errors add `"errors": { "field": "message" }`.
   "designation": "Analyst", "department": "Finance", "joiningDate": "2026-01-05",
   "employeeCode": "EMP010", "role": "EMPLOYEE" }
 ```
-**Response:** `201` `EmployeeResponse` with `"active": false`; `400` validation errors; `409` duplicate email or code; `403` wrong role.
+**Response:** `201` `EmployeeResponse` with `"active": false`; `400` validation errors; `409` duplicate email or code; `403` wrong role, or an HR user trying to create an ADMIN.
 
-**Flow:** `EmployeeController.createEmployee()` -> `EmployeeService.createEmployee()` ->
+**Flow:** `EmployeeController.createEmployee()` (works out `callerIsAdmin` from the caller's authorities) ->
+`EmployeeService.createEmployee(request, callerIsAdmin)` ->
 `EmployeeRepository.existsByEmail()`, `existsByEmployeeCode()`, `saveAndFlush()` -> `pt_employee`
 1. `@Valid` on `CreateEmployeeRequest` (first name, email, code, joining date required; role EMPLOYEE/HR/ADMIN).
 2. Email lower-cased, code upper-cased, role turned into `ROLE_...`.
-3. Duplicate email/code -> `AlreadyExistsException` -> 409.
-4. Saved as inactive; the employee then uses 4.1 + 4.2 to activate.
+3. Role ADMIN requested by a non-admin -> `AccessDeniedException` -> 403.
+4. Duplicate email/code -> `AlreadyExistsException` -> 409.
+5. Saved as inactive; the employee then uses 4.1 + 4.2 to activate.
 
 **Interview angles**
 - *Duplicate protection:* friendly `exists...` checks plus the UNIQUE constraints on `email` and
   `employee_code`. Two HR users creating the same employee at the same moment: one insert wins, the
   other hits the constraint -> 409 (`handleConstraintViolation`). `databaseRejectsDuplicateEmployeeEmail` proves the constraint exists.
 - *Idempotency:* a retried POST returns 409, not a second employee.
-- *Privilege note:* an HR user can create an employee with role ADMIN (Known limits).
+- *Privilege escalation:* HR may onboard EMPLOYEE and HR users but not ADMIN; only an ADMIN can create
+  another ADMIN. Tested in `hrOnboardsEmployeeAndDuplicatesAreRejected` (403) and `adminCanCreateAnotherAdmin` (201).
 
 ### 4.7 GET /actuator/health
 **Who:** public. `{"status":"UP"}`, or `DOWN` if the database is unreachable.
@@ -283,7 +286,7 @@ Validation errors add `"errors": { "field": "message" }`.
   | `EmployeeNotFoundException` | 404 |
   | `AlreadyExistsException`, `DataIntegrityViolationException` | 409 |
   | no/bad token (security entry point) | 401 (empty body) |
-  | wrong role (access denied) | 403 |
+  | wrong role (access denied), `AccessDeniedException` (HR creating ADMIN) | 403 |
 
 - **Transactions:** `@Transactional` on `ActivationService.sendMfaOtp`, `verifyAndSignup` (keeps the failed-attempt counter on a wrong OTP via `noRollbackFor`) and `EmployeeService.createEmployee`; reads are `readOnly`.
 - **Caching, rate limiting:** not implemented.
@@ -325,11 +328,12 @@ cd frontend && npm run lint && npm run build
 | Test | What it proves |
 |------|----------------|
 | `ActivationServiceTest` | unknown email rejected, active account gets no OTP, OTP is 6 digits / 10 min / old ones cancelled, wrong OTP rejected and counted, existing account rejected without using the OTP, user gets hashed password + assigned role, default role |
-| `EmployeeServiceTest` | email/code/role normalisation, new employee inactive, duplicate email and code rejected, unknown profile -> not found |
+| `EmployeeServiceTest` | email/code/role normalisation, new employee inactive, duplicate email and code rejected, only ADMIN can create ADMIN, unknown profile -> not found |
 | `JwtUtilsTest` | token carries email + role, token signed with another key rejected, expired token rejected, short secret fails at startup |
 | `HrFlowIntegrationTest.protectedEndpointWithoutTokenOrWithBadTokenReturns401` | 401 without token and with a garbage token |
 | `HrFlowIntegrationTest.employeeActivatesLogsInAndSeesOnlyOwnProfile` | full activate -> login -> `/me`; 403 for an employee on HR endpoints |
-| `HrFlowIntegrationTest.hrOnboardsEmployeeAndDuplicatesAreRejected` | HR creates employee (201), duplicate email/code 409, validation 400, new employee can activate |
+| `HrFlowIntegrationTest.hrOnboardsEmployeeAndDuplicatesAreRejected` | HR creates employee (201), duplicate email/code 409, validation 400, HR cannot create ADMIN (403), new employee can activate |
+| `HrFlowIntegrationTest.adminCanCreateAnotherAdmin` | ADMIN may create an ADMIN employee |
 | `HrFlowIntegrationTest.activationRules` | 404 unknown email, only newest OTP works, second signup 409, no OTP for active account, wrong password 401 |
 | `HrFlowIntegrationTest.otpIsCancelledAfterFiveWrongAttempts` | 5 wrong codes cancel the OTP (counter survives the exception), a new OTP works |
 | `HrFlowIntegrationTest.sameOtpSubmittedConcurrentlyActivatesOnlyOnce` | race condition: 5 parallel signups with one OTP -> exactly one account |
@@ -344,7 +348,6 @@ cd frontend && npm run lint && npm run build
 - `send-otp` returns 404 for unknown emails, which reveals whether an employee email exists.
 - OTPs are only written to the log (`ConsoleOtpSender`); no email/SMS provider is wired in.
 - JWTs cannot be revoked before expiry (no refresh tokens, no deny-list); the frontend keeps the token in `localStorage`.
-- HR can assign the ADMIN role when onboarding; there is no rule that only ADMIN may create ADMINs.
 - No update/deactivate employee endpoints, no paging on the employee list.
 - Schema is managed by Hibernate `ddl-auto=update`, not migrations; constraint names are auto-generated; no index on `pt_employee_otp.emp_id`.
 - Default CORS setting is `*` - set `CORS_ALLOWED_ORIGINS` for production.

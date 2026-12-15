@@ -96,8 +96,12 @@ class HrFlowIntegrationTest {
     }
 
     private static String newEmployeeJson(String email, String code) {
+        return newEmployeeJson(email, code, "EMPLOYEE");
+    }
+
+    private static String newEmployeeJson(String email, String code, String role) {
         return "{\"firstName\":\"Asha\",\"email\":\"" + email + "\",\"employeeCode\":\"" + code
-                + "\",\"joiningDate\":\"2026-01-05\",\"role\":\"EMPLOYEE\"}";
+                + "\",\"joiningDate\":\"2026-01-05\",\"role\":\"" + role + "\"}";
     }
 
     // ------------------------------------------------------------------ tests
@@ -170,8 +174,26 @@ class HrFlowIntegrationTest {
         mockMvc.perform(get("/api/employees").header("Authorization", "Bearer " + hrToken))
                 .andExpect(status().isOk());
 
+        // HR may not create an ADMIN (privilege escalation) -> 403
+        mockMvc.perform(post("/api/employees").header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(newEmployeeJson("a-" + email, code + "A", "ADMIN")))
+                .andExpect(status().isForbidden());
+
         // the new employee can now activate their own account
         assertEquals(200, signup(email, sendOtp(email)));
+    }
+
+    @Test
+    void adminCanCreateAnotherAdmin() throws Exception {
+        String adminToken = activateAndLogin("ROLE_ADMIN");
+        String code = "A" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+
+        mockMvc.perform(post("/api/employees").header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(newEmployeeJson(code.toLowerCase() + "@pravah.test", code, "ADMIN")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("ROLE_ADMIN"));
     }
 
     @Test
