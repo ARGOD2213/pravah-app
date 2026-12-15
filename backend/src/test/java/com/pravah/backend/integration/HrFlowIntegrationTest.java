@@ -204,6 +204,22 @@ class HrFlowIntegrationTest {
     }
 
     @Test
+    void otpIsCancelledAfterFiveWrongAttempts() throws Exception {
+        String email = newEmployee("ROLE_EMPLOYEE");
+        String correctOtp = sendOtp(email);
+        String wrongOtp = correctOtp.equals("000000") ? "111111" : "000000";
+
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            assertEquals(400, signup(email, wrongOtp));
+        }
+        // the right code no longer works: the OTP was cancelled
+        assertEquals(400, signup(email, correctOtp));
+
+        // a fresh OTP works again
+        assertEquals(200, signup(email, sendOtp(email)));
+    }
+
+    @Test
     void sameOtpSubmittedConcurrentlyActivatesOnlyOnce() throws Exception {
         String email = newEmployee("ROLE_EMPLOYEE");
         String otp = sendOtp(email);

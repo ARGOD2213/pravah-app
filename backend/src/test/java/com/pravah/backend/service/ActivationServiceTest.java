@@ -111,6 +111,9 @@ class ActivationServiceTest {
                 () -> activationService.verifyAndSignup("pavan@example.com", "111111", "Secret@123"));
         verify(userRepository, never()).saveAndFlush(any());
         assertFalse(employee.isActive());
+        // the wrong guess is counted, and OTPs over the limit are cancelled
+        verify(otpRepository).incrementFailedAttempts(1L);
+        verify(otpRepository).cancelOtpsWithTooManyFailures(1L, ActivationService.MAX_FAILED_ATTEMPTS);
     }
 
     @Test

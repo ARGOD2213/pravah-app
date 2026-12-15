@@ -121,7 +121,7 @@ frontend/src
 | `pt_users` | `user_id` PK, `emp_id` FK, `password_hash` | `emp_id` **UNIQUE NOT NULL** | One login account per employee. This constraint is the last guard against a double activation. Only the BCrypt hash is stored. |
 | `pt_role_master` | `role_id` PK, `role_name` | `role_name` **UNIQUE** | `ROLE_ADMIN`, `ROLE_HR`, `ROLE_EMPLOYEE`. |
 | `pt_user_roles` | `user_id`, `role_id` | join table (many-to-many) | Roles of a user. Loaded eagerly with the user. |
-| `pt_employee_otp` | `otp_id` PK, `emp_id` FK, `otp_code`, `expiry_time`, `is_used` | none besides PK | One row per OTP sent; usable once, for 10 minutes. |
+| `pt_employee_otp` | `otp_id` PK, `emp_id` FK, `otp_code`, `expiry_time`, `is_used`, `failed_attempts` | none besides PK | One row per OTP sent; usable once, for 10 minutes, cancelled after 5 wrong guesses. |
 
 PostgreSQL creates an index for every primary key and unique constraint, so lookups by employee
 email, employee code and `pt_users.emp_id` are index lookups. Foreign key columns
@@ -170,7 +170,9 @@ Validation errors add `"errors": { "field": "message" }`.
 1. `@Valid`: OTP must be 6 digits, password 8-72 characters.
 2. If a login already exists -> 409 **before** touching the OTP, so it is not wasted.
 3. `findUsableOtpForUpdate` selects the OTP only if the code matches, it is not used and not expired - with
-   `SELECT ... FOR UPDATE` (pessimistic lock). None -> `InvalidOtpException` -> 400.
+   `SELECT ... FOR UPDATE` (pessimistic lock). None -> `recordFailedAttempt()` adds 1 to `failed_attempts`
+   of the open OTP (`incrementFailedAttempts`), cancels it after 5 wrong tries
+   (`cancelOtpsWithTooManyFailures`), then `InvalidOtpException` -> 400.
 4. OTP marked used; user created with a BCrypt hash and the employee's `assigned_role`.
 5. `saveAndFlush` inserts the user immediately; employee set active; commit.
 
@@ -185,7 +187,13 @@ Validation errors add `"errors": { "field": "message" }`.
 - *Why pessimistic here:* it is a one-time token; we want the second request to wait and then fail
   cleanly, not both succeed. The lock is short (one row, one small transaction).
 - *Idempotency:* repeating a successful signup returns 409, never a second account.
-- *Security:* password stored only as a BCrypt hash. No limit on wrong OTP attempts (Known limits).
+- *Brute force:* after `MAX_FAILED_ATTEMPTS` (5) wrong codes the OTP is cancelled and a new one must be
+  requested. The counter is increased with one SQL `UPDATE ... set failed_attempts = failed_attempts + 1`
+  (atomic in the database, so parallel wrong guesses are all counted).
+- *Transaction trick:* the method is `@Transactional(noRollbackFor = InvalidOtpException.class)`. A wrong OTP
+  throws an exception, which would normally roll back the counter increase; `noRollbackFor` keeps it.
+  Proven by `HrFlowIntegrationTest.otpIsCancelledAfterFiveWrongAttempts`.
+- *Security:* password stored only as a BCrypt hash.
 
 ### 4.3 POST /api/auth/login - get a JWT
 **Who:** public. **Body:** `{ "email": "pavan@example.com", "password": "Secret@123" }`
@@ -277,7 +285,7 @@ Validation errors add `"errors": { "field": "message" }`.
   | no/bad token (security entry point) | 401 (empty body) |
   | wrong role (access denied) | 403 |
 
-- **Transactions:** `@Transactional` on `ActivationService.sendMfaOtp`, `verifyAndSignup` and `EmployeeService.createEmployee`; reads are `readOnly`.
+- **Transactions:** `@Transactional` on `ActivationService.sendMfaOtp`, `verifyAndSignup` (keeps the failed-attempt counter on a wrong OTP via `noRollbackFor`) and `EmployeeService.createEmployee`; reads are `readOnly`.
 - **Caching, rate limiting:** not implemented.
 - **Logging:** SLF4J. OTPs are logged by `ConsoleOtpSender` (dev only); rejected JWTs at DEBUG; constraint violations at WARN.
 - **Config / secrets** (`application.properties`): `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`,
@@ -316,13 +324,14 @@ cd frontend && npm run lint && npm run build
 
 | Test | What it proves |
 |------|----------------|
-| `ActivationServiceTest` | unknown email rejected, active account gets no OTP, OTP is 6 digits / 10 min / old ones cancelled, wrong OTP rejected, existing account rejected without using the OTP, user gets hashed password + assigned role, default role |
+| `ActivationServiceTest` | unknown email rejected, active account gets no OTP, OTP is 6 digits / 10 min / old ones cancelled, wrong OTP rejected and counted, existing account rejected without using the OTP, user gets hashed password + assigned role, default role |
 | `EmployeeServiceTest` | email/code/role normalisation, new employee inactive, duplicate email and code rejected, unknown profile -> not found |
 | `JwtUtilsTest` | token carries email + role, token signed with another key rejected, expired token rejected, short secret fails at startup |
 | `HrFlowIntegrationTest.protectedEndpointWithoutTokenOrWithBadTokenReturns401` | 401 without token and with a garbage token |
 | `HrFlowIntegrationTest.employeeActivatesLogsInAndSeesOnlyOwnProfile` | full activate -> login -> `/me`; 403 for an employee on HR endpoints |
 | `HrFlowIntegrationTest.hrOnboardsEmployeeAndDuplicatesAreRejected` | HR creates employee (201), duplicate email/code 409, validation 400, new employee can activate |
 | `HrFlowIntegrationTest.activationRules` | 404 unknown email, only newest OTP works, second signup 409, no OTP for active account, wrong password 401 |
+| `HrFlowIntegrationTest.otpIsCancelledAfterFiveWrongAttempts` | 5 wrong codes cancel the OTP (counter survives the exception), a new OTP works |
 | `HrFlowIntegrationTest.sameOtpSubmittedConcurrentlyActivatesOnlyOnce` | race condition: 5 parallel signups with one OTP -> exactly one account |
 | `HrFlowIntegrationTest.databaseRejectsDuplicateEmployeeEmail` | UNIQUE constraint on `pt_employee.email` exists |
 | `HrFlowIntegrationTest.healthIsPublic` | health check needs no token |
@@ -331,7 +340,7 @@ cd frontend && npm run lint && npm run build
 ## 8. Not implemented / known limits
 
 - No attendance, leave or payroll modules yet - only employee master, activation and login.
-- No rate limiting: OTP requests, OTP guesses and login attempts are unlimited (an OTP is still single-use and expires in 10 minutes).
+- No rate limiting: OTP requests and login attempts are unlimited per IP/user (an OTP itself is single-use, expires in 10 minutes and is cancelled after 5 wrong guesses, but a new OTP can be requested at any time).
 - `send-otp` returns 404 for unknown emails, which reveals whether an employee email exists.
 - OTPs are only written to the log (`ConsoleOtpSender`); no email/SMS provider is wired in.
 - JWTs cannot be revoked before expiry (no refresh tokens, no deny-list); the frontend keeps the token in `localStorage`.

@@ -55,8 +55,14 @@ check runs before the OTP is consumed.
 
 **Q: How is the OTP generated and protected?**
 `SecureRandom`, 6 digits, 10-minute expiry, single use, older unused OTPs cancelled when a new one is
-sent. Missing: attempt limit and rate limiting, so it could be brute-forced within 10 minutes by a
-determined attacker - the first thing to add (e.g. max 5 wrong tries per OTP, or a Bucket4j limit).
+sent, and cancelled after 5 wrong guesses (`ActivationService.MAX_FAILED_ATTEMPTS`). Missing: a rate
+limit on requesting new OTPs and on login (e.g. Bucket4j per IP/email).
+
+**Q: A wrong OTP throws an exception - doesn't that roll back the failed-attempt counter?**
+It would by default. `verifyAndSignup` is annotated `@Transactional(noRollbackFor = InvalidOtpException.class)`,
+so the counter update commits even though the request ends with 400. The counter itself is increased with
+one SQL `UPDATE ... set failed_attempts = failed_attempts + 1` (`EmployeeOtpRepository.incrementFailedAttempts`),
+an atomic operation, so parallel wrong guesses are not lost. Test: `otpIsCancelledAfterFiveWrongAttempts`.
 
 **Q: How are passwords stored?**
 Only the BCrypt hash (`BCryptPasswordEncoder`) in `pt_users.password_hash`. Login errors use the same
@@ -85,5 +91,5 @@ runs the real app against PostgreSQL from Testcontainers, with `CapturingOtpSend
 console sender so the test can read the OTP. CI runs backend tests and frontend lint + build.
 
 **Q: What is missing?**
-Attendance/leave/payroll, rate limiting, token revocation, an email/SMS OTP sender, employee update/
+Attendance/leave/payroll, rate limiting on OTP requests and login, token revocation, an email/SMS OTP sender, employee update/
 deactivate, and a rule that only ADMIN can create ADMIN users.

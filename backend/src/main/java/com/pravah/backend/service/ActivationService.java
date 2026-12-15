@@ -29,6 +29,7 @@ import java.util.Optional;
 public class ActivationService {
 
     static final int OTP_VALID_MINUTES = 10;
+    static final int MAX_FAILED_ATTEMPTS = 5;
     static final String DEFAULT_ROLE = "ROLE_EMPLOYEE";
 
     // SecureRandom, not Random: OTPs must not be guessable from earlier values.
@@ -82,7 +83,11 @@ public class ActivationService {
     // the employee are one unit. If creating the user fails (for example the
     // unique emp_id constraint fires because of a parallel request), the OTP is
     // NOT left marked as used - everything rolls back together.
-    @Transactional
+    //
+    // noRollbackFor = InvalidOtpException: a wrong OTP must still COMMIT the
+    // increased failed-attempt counter. Without this, throwing the exception
+    // would roll the counter back and the attempt limit would never trigger.
+    @Transactional(noRollbackFor = InvalidOtpException.class)
     public void verifyAndSignup(String email, String otp, String password) {
         String normalizedEmail = normalizeEmail(email);
         Employee employee = findEmployee(normalizedEmail);
@@ -96,6 +101,7 @@ public class ActivationService {
         Optional<EmployeeOtp> usableOtp =
                 otpRepository.findUsableOtpForUpdate(employee.getEmpId(), otp, LocalDateTime.now());
         if (usableOtp.isEmpty()) {
+            recordFailedAttempt(employee);
             throw new InvalidOtpException("Invalid or Expired OTP");
         }
         usableOtp.get().setUsed(true);
@@ -109,6 +115,13 @@ public class ActivationService {
         userRepository.saveAndFlush(user);
 
         employee.setActive(true);
+    }
+
+    // Counts the wrong guess; after MAX_FAILED_ATTEMPTS the open OTP is cancelled
+    // and the employee must request a new one.
+    private void recordFailedAttempt(Employee employee) {
+        otpRepository.incrementFailedAttempts(employee.getEmpId());
+        otpRepository.cancelOtpsWithTooManyFailures(employee.getEmpId(), MAX_FAILED_ATTEMPTS);
     }
 
     private Employee findEmployee(String normalizedEmail) {

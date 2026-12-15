@@ -27,4 +27,10 @@ public class EmployeeOtp {
 
     @Column(name = "is_used")
     private boolean isUsed = false;
+
+    // Wrong guesses against this OTP. After MAX_FAILED_ATTEMPTS the OTP is
+    // cancelled (see ActivationService), so a 6-digit code cannot be brute-forced.
+    // "default 0" lets Hibernate add the column to an existing table safely.
+    @Column(name = "failed_attempts", nullable = false, columnDefinition = "integer not null default 0")
+    private int failedAttempts = 0;
 }
