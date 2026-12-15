@@ -3,9 +3,11 @@ package com.pravah.backend.controller;
 import com.pravah.backend.dto.AuthRequest;
 import com.pravah.backend.dto.AuthResponse;
 import com.pravah.backend.security.JwtUtils;
+import com.pravah.backend.service.LoginAttemptService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -23,21 +25,34 @@ public class AuthController {
 
     private final AuthenticationManager authenticationManager;
     private final JwtUtils jwtUtils;
+    private final LoginAttemptService loginAttemptService;
 
-    public AuthController(AuthenticationManager authenticationManager, JwtUtils jwtUtils) {
+    public AuthController(AuthenticationManager authenticationManager, JwtUtils jwtUtils,
+                          LoginAttemptService loginAttemptService) {
         this.authenticationManager = authenticationManager;
         this.jwtUtils = jwtUtils;
+        this.loginAttemptService = loginAttemptService;
     }
 
     // 1. AuthenticationManager loads the user (CustomUserDetailsService) and
     //    compares the BCrypt hash. Wrong email or password -> it throws
     //    AuthenticationException -> 401 from GlobalExceptionHandler.
-    // 2. On success we sign a JWT with the email and the role.
+    //    Locked account -> LockedException -> 401 with a "locked" message.
+    // 2. A wrong password is counted; 5 in a row lock the account for 15 minutes.
+    // 3. On success the counter is reset and we sign a JWT with the email and the role.
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody AuthRequest authRequest) {
         String email = authRequest.getEmail().trim().toLowerCase(Locale.ROOT);
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(email, authRequest.getPassword()));
+
+        Authentication authentication;
+        try {
+            authentication = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(email, authRequest.getPassword()));
+        } catch (BadCredentialsException e) {
+            loginAttemptService.recordFailedLogin(email);
+            throw e;
+        }
+        loginAttemptService.recordSuccessfulLogin(email);
 
         UserDetails userDetails = (UserDetails) authentication.getPrincipal();
         String role = firstRole(userDetails);

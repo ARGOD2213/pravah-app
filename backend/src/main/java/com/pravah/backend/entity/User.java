@@ -3,6 +3,7 @@ package com.pravah.backend.entity;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
+import java.time.LocalDateTime;
 import java.util.Set;
 
 // Entities use @Getter/@Setter instead of Lombok @Data on purpose: @Data also
@@ -33,4 +34,13 @@ public class User {
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(name = "pt_user_roles", joinColumns = @JoinColumn(name = "user_id"), inverseJoinColumns = @JoinColumn(name = "role_id"))
     private Set<Role> roles;
+
+    // Brute-force protection for /api/auth/login (see LoginAttemptService).
+    // "default 0" lets Hibernate add the column to an existing table safely.
+    @Column(name = "failed_login_attempts", nullable = false, columnDefinition = "integer not null default 0")
+    private int failedLoginAttempts = 0;
+
+    // While this time is in the future, login is refused even with the right password.
+    @Column(name = "locked_until")
+    private LocalDateTime lockedUntil;
 }

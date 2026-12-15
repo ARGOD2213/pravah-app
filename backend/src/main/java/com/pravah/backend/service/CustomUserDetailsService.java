@@ -10,6 +10,7 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -37,9 +38,15 @@ public class CustomUserDetailsService implements UserDetailsService {
             authorities.add(new SimpleGrantedAuthority(role.getRoleName()));
         }
 
-        return new org.springframework.security.core.userdetails.User(
-                user.getEmployee().getEmail(),
-                user.getPassword(),
-                authorities);
+        // Locked = too many wrong passwords recently (see LoginAttemptService).
+        // Spring Security then throws LockedException at login, before checking the password.
+        boolean locked = user.getLockedUntil() != null && user.getLockedUntil().isAfter(LocalDateTime.now());
+
+        return org.springframework.security.core.userdetails.User
+                .withUsername(user.getEmployee().getEmail())
+                .password(user.getPassword())
+                .authorities(authorities)
+                .accountLocked(locked)
+                .build();
     }
 }

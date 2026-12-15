@@ -4,6 +4,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.pravah.backend.CapturingOtpSender;
 import com.pravah.backend.TestcontainersConfiguration;
 import com.pravah.backend.entity.Employee;
+import com.pravah.backend.entity.User;
 import com.pravah.backend.repository.EmployeeRepository;
 import com.pravah.backend.repository.UserRepository;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -239,6 +241,32 @@ class HrFlowIntegrationTest {
 
         // a fresh OTP works again
         assertEquals(200, signup(email, sendOtp(email)));
+    }
+
+    @Test
+    void loginIsLockedAfterFiveWrongPasswords() throws Exception {
+        String email = newEmployee("ROLE_EMPLOYEE");
+        assertEquals(200, signup(email, sendOtp(email)));
+
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"" + email + "\",\"password\":\"wrong-password\"}"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.detail").value("Invalid Email or Password"));
+        }
+
+        // now even the correct password is refused
+        mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value(
+                        "Account is locked after too many failed logins. Try again in 15 minutes."));
+
+        // simulate the 15 minutes passing: the lock time is in the past -> login works again
+        User user = userRepository.findByEmployeeEmail(email).orElseThrow();
+        user.setLockedUntil(LocalDateTime.now().minusMinutes(1));
+        userRepository.save(user);
+        login(email);
     }
 
     @Test

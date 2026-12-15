@@ -93,7 +93,8 @@ backend/src/main/java/com/pravah/backend
 └── service
     ├── ActivationService.java         send OTP, verify OTP + create account
     ├── EmployeeService.java           onboard employee, list, own profile
-    ├── CustomUserDetailsService.java  loads user + roles for Spring Security
+    ├── CustomUserDetailsService.java  loads user + roles + locked flag for Spring Security
+    ├── LoginAttemptService.java       counts wrong passwords, locks the login for 15 minutes after 5
     ├── OtpSender.java                 interface for sending OTPs
     └── ConsoleOtpSender.java          dev implementation: writes OTP to the log
 backend/src/main/resources/application.properties   all settings, secrets via environment variables
@@ -118,7 +119,7 @@ frontend/src
 | Table | Key columns | Constraints / indexes | Why |
 |-------|-------------|-----------------------|-----|
 | `pt_employee` | `emp_id` PK, `email`, `employee_code`, `is_active`, `assigned_role`, names, designation, department, joining_date | `email` **UNIQUE NOT NULL**, `employee_code` **UNIQUE** | Duplicate protection for the HR master: one row per email and per code, even if two HR users submit at the same time. `assigned_role` = role the login gets on activation (null on old rows = `ROLE_EMPLOYEE`). |
-| `pt_users` | `user_id` PK, `emp_id` FK, `password_hash` | `emp_id` **UNIQUE NOT NULL** | One login account per employee. This constraint is the last guard against a double activation. Only the BCrypt hash is stored. |
+| `pt_users` | `user_id` PK, `emp_id` FK, `password_hash`, `failed_login_attempts`, `locked_until` | `emp_id` **UNIQUE NOT NULL** | One login account per employee. This constraint is the last guard against a double activation. Only the BCrypt hash is stored. The last two columns lock the login after 5 wrong passwords. |
 | `pt_role_master` | `role_id` PK, `role_name` | `role_name` **UNIQUE** | `ROLE_ADMIN`, `ROLE_HR`, `ROLE_EMPLOYEE`. |
 | `pt_user_roles` | `user_id`, `role_id` | join table (many-to-many) | Roles of a user. Loaded eagerly with the user. |
 | `pt_employee_otp` | `otp_id` PK, `emp_id` FK, `otp_code`, `expiry_time`, `is_used`, `failed_attempts` | index `idx_employee_otp_emp_id` on `emp_id` | One row per OTP sent; usable once, for 10 minutes, cancelled after 5 wrong guesses. |
@@ -198,19 +199,30 @@ Validation errors add `"errors": { "field": "message" }`.
 
 ### 4.3 POST /api/auth/login - get a JWT
 **Who:** public. **Body:** `{ "email": "pavan@example.com", "password": "Secret@123" }`
-**Response:** `200` `{ "jwt": "eyJhbGciOi...", "message": "Login Successful" }`; `401` `"Invalid Email or Password"`; `400` blank fields.
+**Response:** `200` `{ "jwt": "eyJhbGciOi...", "message": "Login Successful" }`; `401` `"Invalid Email or Password"`; `401` "Account is locked after too many failed logins..." while locked; `400` blank fields.
 
 **Flow:** `AuthController.login()` -> `AuthenticationManager.authenticate()` ->
-`CustomUserDetailsService.loadUserByUsername()` -> `UserRepository.findByEmployeeEmail()` -> BCrypt compare -> `JwtUtils.generateToken()`
-1. Email lower-cased; Spring Security loads the user and compares the BCrypt hash.
-2. Wrong email or password -> `AuthenticationException` -> `GlobalExceptionHandler.handleBadLogin` -> 401, same message for both cases.
-3. A JWT is signed (HS256) with subject = email, claim `role`, expiry `app.jwt.expiration-ms` (24 h).
+`CustomUserDetailsService.loadUserByUsername()` -> `UserRepository.findByEmployeeEmail()` -> BCrypt compare ->
+`LoginAttemptService.recordFailedLogin()` / `recordSuccessfulLogin()` -> `JwtUtils.generateToken()`
+1. Email lower-cased; Spring Security loads the user. If `locked_until` is in the future the user is
+   built with `accountLocked(true)` and Spring throws `LockedException` before checking the password
+   -> `GlobalExceptionHandler.handleLockedAccount` -> 401.
+2. Wrong email or password -> `BadCredentialsException`. `AuthController` calls
+   `LoginAttemptService.recordFailedLogin()` (counter +1 with an atomic SQL `UPDATE`, lock for 15 minutes
+   at 5 failures) and re-throws -> `handleBadLogin` -> 401, same message for both cases.
+3. Success -> `recordSuccessfulLogin()` resets the counter; a JWT is signed (HS256) with subject = email,
+   claim `role`, expiry `app.jwt.expiration-ms` (24 h).
 
 **Interview angles**
 - *Stateless:* no server session; every request carries the token, so any backend instance can serve it.
 - *Secret:* `app.jwt.secret` comes from `JWT_SECRET`; `JwtUtils` refuses to start with a key shorter than 32 bytes.
 - *No logout/revocation list:* a token stays valid until it expires, but roles are re-read from the DB on every request (see 4.4).
-- *Brute force:* no lockout or rate limit yet (Known limits).
+- *Brute force:* 5 wrong passwords in a row lock the account for 15 minutes (`LoginAttemptService.MAX_FAILED_LOGINS`,
+  `LOCK_MINUTES`). `recordFailedLogin` is its own `@Transactional` method called from the (non-transactional)
+  controller, so the count is committed even though the request ends in 401.
+  Proven by `HrFlowIntegrationTest.loginIsLockedAfterFiveWrongPasswords`.
+- *Trade-off:* an attacker can lock someone out on purpose by sending 5 wrong passwords (denial of service);
+  the lock is short for that reason. The "locked" message also tells that the account exists.
 
 ### 4.4 GET /api/employees/me - my profile
 **Who:** any logged-in user. **Header:** `Authorization: Bearer <jwt>`
@@ -283,6 +295,7 @@ Validation errors add `"errors": { "field": "message" }`.
   |-----------|--------|
   | `MethodArgumentNotValidException` | 400 + `errors` map |
   | `InvalidOtpException` | 400 |
+  | `LockedException` (too many wrong passwords) | 401, "Account is locked ..." |
   | `AuthenticationException` (bad login) | 401 |
   | `EmployeeNotFoundException` | 404 |
   | `AlreadyExistsException`, `DataIntegrityViolationException` | 409 |
@@ -290,7 +303,7 @@ Validation errors add `"errors": { "field": "message" }`.
   | wrong role (access denied), `AccessDeniedException` (HR creating ADMIN) | 403 |
 
 - **Transactions:** `@Transactional` on `ActivationService.sendMfaOtp`, `verifyAndSignup` (keeps the failed-attempt counter on a wrong OTP via `noRollbackFor`) and `EmployeeService.createEmployee`; reads are `readOnly`.
-- **Caching, rate limiting:** not implemented.
+- **Caching, IP rate limiting:** not implemented (per-account lockouts exist, see 4.2 and 4.3).
 - **Logging:** SLF4J. OTPs are logged by `ConsoleOtpSender` (dev only); rejected JWTs at DEBUG; constraint violations at WARN.
 - **Config / secrets** (`application.properties`): `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`,
   `JWT_EXPIRATION_MS`, `CORS_ALLOWED_ORIGINS`, `ADMIN_EMAIL`, `PORT`. The defaults only work for a local
@@ -337,6 +350,7 @@ cd frontend && npm run lint && npm run build
 | `HrFlowIntegrationTest.adminCanCreateAnotherAdmin` | ADMIN may create an ADMIN employee |
 | `HrFlowIntegrationTest.activationRules` | 404 unknown email, only newest OTP works, second signup 409, no OTP for active account, wrong password 401 |
 | `HrFlowIntegrationTest.otpIsCancelledAfterFiveWrongAttempts` | 5 wrong codes cancel the OTP (counter survives the exception), a new OTP works |
+| `HrFlowIntegrationTest.loginIsLockedAfterFiveWrongPasswords` | 5 wrong passwords lock the login (even the right password gets 401), login works again after the lock time |
 | `HrFlowIntegrationTest.sameOtpSubmittedConcurrentlyActivatesOnlyOnce` | race condition: 5 parallel signups with one OTP -> exactly one account |
 | `HrFlowIntegrationTest.databaseRejectsDuplicateEmployeeEmail` | UNIQUE constraint on `pt_employee.email` exists |
 | `HrFlowIntegrationTest.healthIsPublic` | health check needs no token |
@@ -345,7 +359,8 @@ cd frontend && npm run lint && npm run build
 ## 8. Not implemented / known limits
 
 - No attendance, leave or payroll modules yet - only employee master, activation and login.
-- No rate limiting: OTP requests and login attempts are unlimited per IP/user (an OTP itself is single-use, expires in 10 minutes and is cancelled after 5 wrong guesses, but a new OTP can be requested at any time).
+- No IP-based rate limiting. Per account there is protection (OTP cancelled after 5 wrong guesses, login locked
+  15 minutes after 5 wrong passwords), but new OTPs can be requested at any time and one IP can try many accounts.
 - `send-otp` returns 404 for unknown emails, which reveals whether an employee email exists.
 - OTPs are only written to the log (`ConsoleOtpSender`); no email/SMS provider is wired in.
 - JWTs cannot be revoked before expiry (no refresh tokens, no deny-list); the frontend keeps the token in `localStorage`.

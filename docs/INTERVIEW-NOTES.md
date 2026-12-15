@@ -64,6 +64,13 @@ so the counter update commits even though the request ends with 400. The counter
 one SQL `UPDATE ... set failed_attempts = failed_attempts + 1` (`EmployeeOtpRepository.incrementFailedAttempts`),
 an atomic operation, so parallel wrong guesses are not lost. Test: `otpIsCancelledAfterFiveWrongAttempts`.
 
+**Q: How do you stop password guessing on login?**
+`LoginAttemptService`: each wrong password adds 1 to `pt_users.failed_login_attempts` with one atomic
+SQL `UPDATE`; at 5 the account gets `locked_until = now + 15 min`. `CustomUserDetailsService` builds the
+user with `accountLocked(true)` while locked, so Spring Security throws `LockedException` before even
+checking the password. A successful login resets the counter. Trade-off: someone can lock a user out on
+purpose, so the lock is short. Test: `loginIsLockedAfterFiveWrongPasswords`.
+
 **Q: How are passwords stored?**
 Only the BCrypt hash (`BCryptPasswordEncoder`) in `pt_users.password_hash`. Login errors use the same
 message for wrong email and wrong password.
@@ -96,5 +103,5 @@ requesting role ADMIN without being ADMIN throws `AccessDeniedException` -> 403.
 (`hasAnyRole("HR","ADMIN")`) could not express this, because it depends on the request body.
 
 **Q: What is missing?**
-Attendance/leave/payroll, rate limiting on OTP requests and login, token revocation, an email/SMS OTP sender,
+Attendance/leave/payroll, IP-based rate limiting, token revocation, an email/SMS OTP sender,
 and employee update/deactivate endpoints.

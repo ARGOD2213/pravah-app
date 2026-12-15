@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -44,6 +45,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(InvalidOtpException.class)
     public ProblemDetail handleInvalidOtp(InvalidOtpException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    // Too many wrong passwords: the account is locked for a while (LoginAttemptService).
+    // LockedException is a subclass of AuthenticationException; Spring always
+    // uses the most specific handler, so this one wins over handleBadLogin.
+    @ExceptionHandler(LockedException.class)
+    public ProblemDetail handleLockedAccount(LockedException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED,
+                "Account is locked after too many failed logins. Try again in 15 minutes.");
     }
 
     // Wrong email or password on /api/auth/login. Same message for both cases,
