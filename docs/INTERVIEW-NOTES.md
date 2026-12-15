@@ -82,8 +82,8 @@ Requests that need the DB fail with 500, `/actuator/health` reports `DOWN`. No r
 
 **Q: How would it scale?**
 The backend is stateless (JWT, no session), so more instances can run behind a load balancer.
-The database is the shared state; add paging on `GET /api/employees` and an index on
-`pt_employee_otp.emp_id` as data grows.
+The database is the shared state; add paging on `GET /api/employees` as data grows
+(`pt_employee_otp.emp_id` already has an index because PostgreSQL does not index foreign keys by itself).
 
 **Q: How is it tested?**
 Mockito unit tests for `ActivationService`, `EmployeeService`, `JwtUtils`; `HrFlowIntegrationTest`

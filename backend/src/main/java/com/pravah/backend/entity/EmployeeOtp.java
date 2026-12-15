@@ -8,7 +8,9 @@ import java.time.LocalDateTime;
 // One row per OTP sent for account activation.
 // An OTP can be used once (is_used) and only until expiry_time.
 @Entity
-@Table(name = "pt_employee_otp")
+// The index on emp_id: every OTP query filters by employee, and PostgreSQL does
+// not index foreign key columns automatically.
+@Table(name = "pt_employee_otp", indexes = @Index(name = "idx_employee_otp_emp_id", columnList = "emp_id"))
 @Getter
 @Setter
 public class EmployeeOtp {
