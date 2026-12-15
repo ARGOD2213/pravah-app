@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import AuthService from '../services/auth.service';
+import { getErrorMessage } from '../services/api';
 
 function Login() {
     const [email, setEmail] = useState('');
@@ -14,7 +15,7 @@ function Login() {
             await AuthService.login(email, password);
             navigate('/dashboard');
         } catch (err) {
-            setError('Invalid credentials');
+            setError(getErrorMessage(err, 'Invalid credentials'));
         }
     };
 

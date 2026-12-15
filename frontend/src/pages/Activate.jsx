@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import AuthService from '../services/auth.service';
+import { getErrorMessage } from '../services/api';
 
 function Activate() {
     const [step, setStep] = useState(1); // 1: Send OTP, 2: Verify & Signup
@@ -17,7 +18,7 @@ function Activate() {
             setStep(2);
             setMessage('OTP sent! Check the Backend Console logs.');
         } catch (err) {
-            setMessage('Error: ' + (err.response?.data || 'Failed to send OTP'));
+            setMessage('Error: ' + getErrorMessage(err, 'Failed to send OTP'));
         }
     };
 
@@ -29,7 +30,7 @@ function Activate() {
             alert('Account Activated! Please Login.');
             navigate('/login');
         } catch (err) {
-            setMessage('Error: ' + (err.response?.data || 'Activation Failed'));
+            setMessage('Error: ' + getErrorMessage(err, 'Activation Failed'));
         }
     };
 

@@ -20,3 +20,16 @@ api.interceptors.request.use(
 );
 
 export default api;
+
+// Turns an axios error into a message for the user.
+// The backend sends errors as ProblemDetail JSON: { status, title, detail, errors }.
+export function getErrorMessage(error, fallback) {
+    const data = error.response?.data;
+    if (data && typeof data === 'object' && data.detail) {
+        return data.detail;
+    }
+    if (typeof data === 'string' && data.length > 0) {
+        return data;
+    }
+    return fallback;
+}

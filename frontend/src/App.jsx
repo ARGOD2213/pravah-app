@@ -1,23 +1,7 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import Login from './pages/Login';
 import Activate from './pages/Activate';
-
-function Dashboard() {
-  const logout = () => {
-    localStorage.removeItem('token');
-    window.location.href = '/login';
-  };
-
-  return (
-    <div className="container">
-      <div className="card">
-        <h2>Dashboard</h2>
-        <p>Welcome to Pravah HRMS!</p>
-        <button onClick={logout} style={{ background: '#ef4444', marginTop: '1rem' }}>Logout</button>
-      </div>
-    </div>
-  );
-}
+import Dashboard from './pages/Dashboard';
 
 // Protected Route Component
 const ProtectedRoute = ({ children }) => {
